@@ -91,7 +91,10 @@ METADATA_SCRUB = ["-map_metadata", "-1", "-map_chapters", "-1",
 # (limits sample peaks, not inter-sample, and measured WORSE at +0.7), and
 # two-pass loudnorm with linear=true (+0.4, still clipping). The overshoot is
 # the codec's, so the only lever is headroom.
-LOUDNORM_FILTER = "loudnorm=I=-14:TP=-2.0:LRA=11"
+# Some FFmpeg builds emit non-finite samples when loudnorm sees pure silence.
+# Keep normal audio unchanged while preventing AAC from rejecting silent clips.
+LOUDNORM_FILTER = ("loudnorm=I=-14:TP=-2.0:LRA=11,"
+                   "aeval='if(isnan(val(ch))+isinf(val(ch)),0,val(ch))':c=same")
 
 
 # AI Act art. 50(2): a provider whose system generates synthetic audio or video
