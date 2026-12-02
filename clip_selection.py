@@ -97,6 +97,88 @@ def targets_pinned():
     return bool(os.environ.get("CLIP_TARGET_MIN") or os.environ.get("CLIP_TARGET_MAX"))
 
 
+def fulfill_requested_count(result, video_duration, env=None):
+    """Fill an explicit count after selection; automatic counts stay unchanged."""
+    import os
+    env = os.environ if env is None else env
+    try:
+        target = int(env.get("CLIP_TARGET_MIN", ""))
+        if target < 1 or target != int(env.get("CLIP_TARGET_MAX", "")):
+            return result
+    except (ValueError, TypeError):
+        return result
+    duration = float(video_duration)
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError("Cannot select clips from a source with no usable duration")
+    clean, seen = [], set()
+    for clip in (result or {}).get("shorts") or []:
+        try:
+            start, end = float(clip["start"]), float(clip["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not math.isfinite(start) or not math.isfinite(end):
+            continue
+        start, end = max(0.0, start), min(duration, end)
+        key = (round(start, 6), round(end, 6))
+        if end <= start or key in seen:
+            continue
+        seen.add(key)
+        clean.append({**clip, "start": start, "end": end})
+    clean = trim_to_best(clean, target)
+    detected = len(clean)
+
+    def number(name, default):
+        try:
+            value = float(env.get(name, "") or default)
+            return value if math.isfinite(value) else default
+        except (ValueError, TypeError):
+            return default
+
+    low = min(175.0, max(5.0, number("CLIP_MIN_SECONDS", 15.0)))
+    high = min(180.0, max(low + 5.0, number("CLIP_MAX_SECONDS", 60.0)))
+    length = min(duration, high, max(low, min(30.0, duration / target)))
+    if target > 1 and length == duration:
+        # Use distinct shorter ranges instead of duplicating the entire source.
+        length = duration / target
+    steps = max(16, target * 8)
+    candidates = [i * (duration - length) / steps for i in range(steps + 1)]
+    while len(clean) < target:
+        candidates = list(set(candidates + [max(0.0, min(duration - length, edge))
+                              for c in clean for edge in (c["end"], c["start"] - length)]))
+        candidates = [s for s in candidates
+                      if (round(s, 6), round(s + length, 6)) not in seen]
+        if not candidates:
+            raise ValueError("Source is too short to provide distinct clip ranges")
+
+        def rank(start):
+            end = start + length
+            overlap = sum(max(0.0, min(end, c["end"]) - max(start, c["start"]))
+                          for c in clean)
+            distance = min((abs((start + end - c["start"] - c["end"]) / 2)
+                            for c in clean), default=0.0)
+            # Preserve room for later fillers instead of splitting a gap
+            # into fragments that are each shorter than one requested clip.
+            cursor, slots = 0.0, 0
+            for s, e in sorted([(c["start"], c["end"]) for c in clean] + [(start, end)]):
+                slots += int(max(0.0, s - cursor + 1e-6) // length)
+                cursor = max(cursor, e)
+            slots += int(max(0.0, duration - cursor + 1e-6) // length)
+            return (round(overlap, 6), -slots, -distance, start)
+
+        start = min(candidates, key=rank)
+        end = min(duration, start + length)
+        seen.add((round(start, 6), round(end, 6)))
+        clean.append({"start": start, "end": end, "predicted_score": 0,
+                      "selection_origin": "fallback", "is_fallback": True,
+                      "video_title_for_youtube_short": f"Additional clip {len(clean) + 1}",
+                      "video_description_for_tiktok": "",
+                      "video_description_for_instagram": "", "viral_hook_text": "",
+                      "why": "Additional source segment to fulfill the requested clip count."})
+    clean.sort(key=lambda c: c["start"])
+    return {**(result or {}), "shorts": clean, "requested_clip_count": target,
+            "fallback_clip_count": target - detected}
+
+
 def length_floor(video_duration):
     """The clips a source this long gives at least: one per
     ``CLIP_LONG_SECONDS_PER_CLIP`` (300, five minutes; 0 turns it off), up to

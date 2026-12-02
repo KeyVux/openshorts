@@ -34,7 +34,7 @@ import yt_account
 import twitch_signals
 from clip_selection import (build_transcript_windows, clip_count_targets,
                             clip_duration_bounds, dedupe_overlapping,
-                            detail_plan, vision_targets,
+                            detail_plan, vision_targets, fulfill_requested_count,
                             score_batches, shortlist_target,
                             snap_clip_to_words, trim_to_best,
                             vision_segments)
@@ -3161,6 +3161,11 @@ if __name__ == '__main__':
             clips_data = get_viral_clips(transcript, duration, viewer_clips=viewer_clips)
         else:
             clips_data = get_visual_clips(input_video, duration, viewer_clips=viewer_clips)
+
+        clips_data = fulfill_requested_count(clips_data, duration)
+        if clips_data and clips_data.get('fallback_clip_count'):
+            print(f"Added {clips_data['fallback_clip_count']} source segment(s) "
+                  "to fulfill the requested clip count.")
 
         if not clips_data or 'shorts' not in clips_data:
             # Deliberately fail instead of reframing the whole video: that path

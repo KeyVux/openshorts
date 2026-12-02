@@ -6248,8 +6248,8 @@ async def process_endpoint(
     # Manual generation controls (discussion #65): optional clip-count target
     # and duration band, forwarded to the selection prompts via the same env
     # overrides the A/B harness already reads (clip_selection.py). All three
-    # are honest TARGETS, not guarantees — the model may return fewer clips
-    # when the material doesn't hold them. Bad values 400 instead of silently
+    # use an exact count when supplied; selection fills missing AI picks
+    # with source segments. Bad values 400 instead of silently
     # producing something the user didn't ask for.
     def _gen_control(raw, name, lo, hi, integer=False):
         if raw in (None, ""):
