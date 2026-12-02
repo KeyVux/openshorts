@@ -24,6 +24,31 @@ first is "unsupported", the second is skipped whenever cookies are present.
 HD_CLIENTS = ["default", "mweb"]
 
 
+def download_format(capped=False, env=None):
+    """Apply an optional source-height ceiling to every format alternative."""
+    import os
+
+    env = os.environ if env is None else env
+    raw = env.get("SOURCE_MAX_HEIGHT", "").strip()
+    if not raw:
+        height = 720 if capped else 1080
+        tail = '/best' if capped else '/best[ext=mp4]/best'
+    else:
+        try:
+            height = int(raw)
+        except ValueError:
+            raise ValueError("SOURCE_MAX_HEIGHT must be a positive integer") from None
+        if height <= 0:
+            raise ValueError("SOURCE_MAX_HEIGHT must be a positive integer")
+        height = min(height, 720 if capped else 1080)
+        # No unrestricted /best escape: it would silently select 1080p when
+        # the requested height is unavailable, defeating the storage limit.
+        tail = ''
+    return (f'bestvideo[vcodec^=avc1][height<={height}][ext=mp4]+bestaudio[ext=m4a]/'
+            f'bestvideo[vcodec^=avc1][height<={height}]+bestaudio/'
+            f'best[height<={height}][ext=mp4]/best[height<={height}]' + tail)
+
+
 class NotASingleVideo(ValueError):
     """The URL is a YouTube page that is not one video (search, playlist,
     channel). Raised before yt-dlp ever sees it, by the probe and the

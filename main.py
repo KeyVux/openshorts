@@ -1041,22 +1041,11 @@ def _download_youtube_video(url, output_dir=".", on_audio=None, allow_paid=True,
     hd_args = hd_extractor_args(_bgutil_http, _bgutil_script)
     fallback_args = fallback_extractor_args(_bgutil_http, _bgutil_script)
 
-    # Cap at 720p ONLY when the bytes actually go through the PER-GB paid proxy
-    # — that cap exists to control bandwidth cost, and the direct attempt and
-    # the flat-rate static proxies have none.
-    #
-    # This is per-attempt on purpose. Deciding it once from `_proxy` capped the
-    # DIRECT attempt too, so with DIRECT_FIRST=1 (which serves most downloads)
-    # every YouTube source arrived at 720p and, since the reframe inherits the
-    # source height, 80% of delivered clips came out 406x720 (audited 25-jul-2026).
+    # Paid routes retain their 720p cost cap. SOURCE_MAX_HEIGHT optionally
+    # imposes a lower storage ceiling on every route, including fallbacks.
     def _hd_fmt_for(capped):
-        if capped:
-            return ('bestvideo[vcodec^=avc1][height<=720][ext=mp4]+bestaudio[ext=m4a]/'
-                    'bestvideo[vcodec^=avc1][height<=720]+bestaudio/'
-                    'best[height<=720][ext=mp4]/best[height<=720]/best')
-        return ('bestvideo[vcodec^=avc1][height<=1080][ext=mp4]+bestaudio[ext=m4a]/'
-                'bestvideo[vcodec^=avc1][height<=1080]+bestaudio/'
-                'best[height<=1080][ext=mp4]/best[ext=mp4]/best')
+        from yt_clients import download_format
+        return download_format(capped, env=None if is_youtube_url(url) else {})
 
     def _base_opts(extractor_args, proxy, cookies=True):
         return {

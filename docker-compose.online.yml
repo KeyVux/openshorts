@@ -1,0 +1,93 @@
+# Standalone personal deployment; do not combine with the development compose file.
+name: openshorts-personal
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  gateway:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    env_file: .env.online
+    volumes:
+      - ./ops/online/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - backend
+    mem_limit: 128m
+    logging: *logging
+
+  backend:
+    build:
+      context: .
+      args:
+        GPU: "0"
+    restart: unless-stopped
+    init: true
+    environment:
+      BILLING_ENABLED: "false"
+      MAX_CONCURRENT_JOBS: "1"
+      CLIP_WORKERS: "1"
+      FFMPEG_THREADS: "2"
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE: int8
+      WHISPER_MODEL: small
+      WHISPER_CPU_THREADS: "2"
+      ASR_HOST_SLOTS: "1"
+      FFMPEG_ENCODER: x264
+      RENDER_SERVICE_URL: http://renderer:3100
+      DRAIN_TIMEOUT_SECONDS: "120"
+      JOB_RETENTION_SECONDS: "604800"
+      THUMBNAIL_RETENTION_SECONDS: "604800"
+    volumes:
+      - output:/app/output
+      - uploads:/app/uploads
+      - model_cache:/app/.cache/huggingface
+    stop_grace_period: 150s
+    mem_limit: 5g
+    memswap_limit: 8g
+    logging: *logging
+
+  frontend:
+    build:
+      context: ./dashboard
+      target: prod
+      args:
+        VITE_API_URL: ""
+    restart: unless-stopped
+    mem_limit: 128m
+    logging: *logging
+
+  renderer:
+    build:
+      context: .
+      dockerfile: render-service/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      REMOTION_BUNDLE_PATH: /app/remotion
+      OUTPUT_DIR: /output
+      PORT: "3100"
+      RENDER_CONCURRENT_JOBS: "1"
+      RENDER_FRAME_CONCURRENCY: "1"
+    volumes:
+      - output:/output
+    shm_size: 256m
+    mem_limit: 1536m
+    memswap_limit: 2g
+    logging: *logging
+
+volumes:
+  output:
+  uploads:
+  model_cache:
+  caddy_data:
+  caddy_config:

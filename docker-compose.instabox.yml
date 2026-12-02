@@ -1,0 +1,32 @@
+# Use with docker-compose.online.yml; private access through instabox SSH tunnel.
+services:
+  backend:
+    image: openshorts-personal-backend:instabox
+    environment:
+      SOURCE_MAX_HEIGHT: "720"
+    env_file:
+      - path: .env.instabox
+  gateway:
+    ports: !override
+      - "127.0.0.1:8080:80"
+    env_file: !reset []
+    volumes: !override
+      - ./ops/instabox/Caddyfile:/etc/caddy/Caddyfile:ro
+
+# Keep media and downloaded models on the box's persistent disk.
+volumes:
+  output:
+    driver_opts:
+      type: none
+      o: bind
+      device: /data/openshorts/output
+  uploads:
+    driver_opts:
+      type: none
+      o: bind
+      device: /data/openshorts/uploads
+  model_cache:
+    driver_opts:
+      type: none
+      o: bind
+      device: /data/openshorts/model-cache

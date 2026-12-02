@@ -1,0 +1,45 @@
+{
+	admin off
+	# IP-address clients commonly omit SNI from the TLS handshake.
+	default_sni {$SITE_HOST}
+}
+
+{$SITE_ADDRESS} {
+	# Explicit ACME issuer permits public IP certificates as well as domains.
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+
+	# Self-hosted OpenShorts has no account boundary. Protect every route,
+	# including media downloads, before it reaches the application.
+	basic_auth {
+		{$SITE_USERNAME} {$SITE_PASSWORD_HASH}
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy same-origin
+		X-Robots-Tag "noindex, nofollow"
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	@private path /internal /internal/* /docs /docs/* /redoc /openapi.json
+	respond @private 404
+
+	@backend path /api /api/* /videos /videos/* /thumbnails /thumbnails/* /mcp /mcp/* /health /health/* /video /video/* /oauth /oauth/* /.well-known/*
+	handle @backend {
+		reverse_proxy backend:8000 {
+			# Preserve streaming status and large media responses.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:80
+	}
+}
