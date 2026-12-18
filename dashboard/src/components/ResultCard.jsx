@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import SfxModal from './SfxModal';
 import { Download, Share2, AlertCircle, Loader2, Copy, Check, Wand2, Type, Calendar, Languages, FileText, Link2, Scissors, Crosshair, TrendingUp, Sparkles } from 'lucide-react';
 import { getApiUrl } from '../config';
 import { apiFetch, QuotaError, openQuotaWall } from '../lib/api';
@@ -81,6 +82,7 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
     const [showSubtitleModal, setShowSubtitleModal] = useState(false);
     const [showWatermarkModal, setShowWatermarkModal] = useState(false);
     const [showImageEditor, setShowImageEditor] = useState(false);
+    const [showSfxEditor, setShowSfxEditor] = useState(false);
     const { plan } = useAuth();
     const videoRef = React.useRef(null);
     // Pristine base clip (no burned subtitles/hook), stable regardless of how
@@ -954,6 +956,13 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                     </h3>
                     {/* The score alone says how much, not why. One line from
                         the selection pass on what this moment has going for it. */}
+                    {clip.emotion && (
+                        <p className="text-xs text-brass mb-2" title={clip.emotion_reason || ''}>
+                            {clip.emotion}
+                            {Number.isFinite(clip.emotion_confidence) && ` · ${Math.round(clip.emotion_confidence * 100)}% confidence`}
+                            {clip.emotion_reason && <span className="block text-muted">{clip.emotion_reason}</span>}
+                        </p>
+                    )}
                     {clip.why && (
                         <div
                             className="relative mb-2"
@@ -1066,6 +1075,7 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                     <button type="button" className={QUIET_BTN} onClick={() => setShowImageEditor(true)}>
                         <Crosshair size={16} /> watermark & picture
                     </button>
+                    <button type="button" className={QUIET_BTN} onClick={() => setShowSfxEditor(true)}>Edit SFX</button>
                     {onEditClip && (
                         <button
                             onClick={() => onEditClip(index)}
@@ -1363,6 +1373,22 @@ export default function ResultCard({ clip, index, jobId, durable, uploadPostKey,
                 hasApiKey={!!elevenLabsKey}
             />
 
+            {showSfxEditor && <SfxModal jobId={jobId} index={index} filename={serverVideoFile}
+                videoUrl={currentVideoUrl} onClose={() => setShowSfxEditor(false)} onApplied={async data => {
+                    const remaining = activeLayers;
+                    const serverUrl = getApiUrl(data.new_video_url);
+                    setServerVideoFile(data.new_video_url.split('/').pop());
+                    setDurableSrc(null);
+                    setVideoErrored(false);
+                    setCurrentVideoUrl(serverUrl);
+                    if (remaining.subtitles || remaining.hook || remaining.effects) {
+                        try {
+                            setCurrentVideoUrl(await renderInBrowser({ videoUrl: serverUrl, durationInSeconds: clipDuration, ...remaining }));
+                        } catch {
+                            setEditError('SFX saved. Could not refresh the browser overlay preview.');
+                        }
+                    }
+                }} />}
             {showImageEditor && <ImageOverlayModal jobId={jobId} index={index} filename={serverVideoFile}
                 videoUrl={currentVideoUrl} onClose={() => setShowImageEditor(false)} onApplied={data => {
                     setCurrentVideoUrl(getApiUrl(data.new_video_url));

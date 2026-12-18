@@ -5828,6 +5828,7 @@ def _reject_short_source(duration: float):
 # does — its "applicable auto layout" panel lets the user pick which layouts the
 # AI may apply.
 LAYOUT_ENV = {
+    "gaming": "GAMING_CLIPPING",
     "split": "SPLIT_LAYOUT",          # two speakers stacked
     "screencast": "SCREENCAST_LAYOUT",  # slides/screen share over the speaker
     "speaker_cut": "SPEAKER_CUT",     # hard cuts to whoever is talking
@@ -7684,6 +7685,69 @@ async def clip_media_state(request: Request, job_id: str, input_filename: str):
             'source_url': f"/videos/{job_id}/{os.path.basename(recipe['source'])}"}
 
 
+@app.post('/api/clip/sfx')
+async def add_clip_sfx(
+    request: Request, job_id: str = Form(...), clip_index: int = Form(...),
+    input_filename: str = Form(...), cues: str = Form(...),
+    effects: List[UploadFile] = File(...),
+):
+    import tempfile
+    import media_effects
+    import sfx
+    await require_managed_entitlement(request)
+    await _ensure_job_files(job_id, request)
+    job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, 'Job not found')
+    await _assert_job_owner(request, job)
+    if not 1 <= len(effects) <= 20:
+        raise HTTPException(400, 'Upload 1 to 20 sound effects')
+    async with _rerender_locks.setdefault(job_id, asyncio.Lock()):
+        directory = os.path.join(OUTPUT_DIR, job_id)
+        metadata = glob.glob(os.path.join(directory, '*_metadata.json'))
+        if not metadata:
+            raise HTTPException(404, 'Metadata not found')
+        with open(metadata[0]) as handle:
+            data = json.load(handle)
+        clips = data.get('shorts', [])
+        if not 0 <= clip_index < len(clips):
+            raise HTTPException(404, 'Clip not found')
+        output_name = f'sfx_{uuid.uuid4().hex}.mp4'
+        output = os.path.join(directory, output_name)
+        try:
+            source = media_effects.resolve_source(directory, input_filename)
+            parsed = json.loads(cues)
+            info = await asyncio.to_thread(media_effects.probe, source)
+            sfx.validate_cues(parsed, len(effects), float(info['format']['duration']))
+            with tempfile.TemporaryDirectory() as temp:
+                files = []
+                total = 0
+                for i, upload in enumerate(effects):
+                    path = os.path.join(temp, f'{i}.audio')
+                    size = 0
+                    with open(path, 'wb') as target:
+                        while chunk := await upload.read(65536):
+                            size += len(chunk)
+                            total += len(chunk)
+                            if size > 30 * 1024 * 1024 or total > 100 * 1024 * 1024:
+                                raise ValueError('SFX limit: 30 MB per file, 100 MB total')
+                            target.write(chunk)
+                    files.append(path)
+                await asyncio.to_thread(sfx.render, source, output, files, parsed)
+            output_name = await _deliver(request, job_id, output_name)
+        except Exception as exc:
+            if os.path.isfile(output):
+                os.remove(output)
+            detail = str(exc) if isinstance(exc, (ValueError, FileNotFoundError)) else 'Could not mix sound effects'
+            raise HTTPException(400, detail) from exc
+        url = f'/videos/{job_id}/{output_name}'
+        clips[clip_index]['video_url'] = url
+        write_json_atomic(metadata[0], data, indent=4)
+        job['result']['clips'][clip_index]['video_url'] = url
+        _archive_clip_edit_bg(job_id, clip_index, output_name)
+        return {'new_video_url': url}
+
+
 @app.post("/api/clip/media")
 async def add_clip_media(
     request: Request, job_id: str = Form(...), clip_index: int = Form(...),
@@ -7963,7 +8027,7 @@ async def _rerender_locked(req: RerenderRequest, request: Request, job):
             input_path=source_path, segments=segments,
             output_dir=output_dir, clean_name=clean_name,
             reframe=True, output_format=data.get('output_format', 'auto'),
-            force_strategy=force_strategy,
+            force_strategy=force_strategy or ('GAMING' if data.get('gaming_clipping') else None),
             captions_transcript=v_transcript,
             captioner=_recut_captioner(clip),
             # Trim the source's own subtitles only when ours go back on.

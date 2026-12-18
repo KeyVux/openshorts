@@ -1850,7 +1850,7 @@ def process_video_to_vertical(input_video, final_output_video, aspect_ratio=ASPE
     """
     # v2 engine: analyze downscaled, render natively in ffmpeg. Any failure
     # falls back to the v1 frame loop below so a v2 edge case can't kill jobs.
-    if os.environ.get("REFRAME_ENGINE", "v2").strip().lower() != "v1":
+    if os.environ.get('GAMING_CLIPPING') == '1' or os.environ.get("REFRAME_ENGINE", "v2").strip().lower() != "v1":
         try:
             import reframe_v2
             t0 = time.time()
@@ -1865,7 +1865,7 @@ def process_video_to_vertical(input_video, final_output_video, aspect_ratio=ASPE
             # through to v1 would quietly return an automatically framed clip,
             # and the user would see their correction vanish with no reason
             # given — so surface the failure instead of discarding their input.
-            if crop_overrides or force_strategy:
+            if crop_overrides or force_strategy or os.environ.get('GAMING_CLIPPING') == '1':
                 raise RuntimeError(
                     f"manual framing needs the v2 reframe engine, which failed "
                     f"({type(e).__name__}: {e})") from e
@@ -2633,8 +2633,9 @@ def _vision_proxy(video_path, start, end, out_path):
     file the ASR could not read, which is why it came here) is retried
     without audio rather than failing the job.
     """
+    proxy_filter = 'scale=-2:720,fps=2' if os.environ.get('GAMING_CLIPPING') == '1' else 'scale=-2:360,fps=1'
     base = ["ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", video_path,
-            "-vf", "scale=-2:360,fps=1", "-c:v", "libx264", "-preset", "veryfast",
+            "-vf", proxy_filter, "-c:v", "libx264", "-preset", "veryfast",
             "-crf", "30"]
     res = None
     for audio in (["-c:a", "aac", "-b:a", "48k", "-ac", "1"], ["-an"]):
@@ -2697,7 +2698,9 @@ def _visual_pass(client, model_name, video_path, duration, language,
                 return None, None
             time.sleep(2)
 
-        prompt = gemini_worker.VISUAL_PROMPT_TEMPLATE.format(
+        template = (gemini_worker.GAMING_PROMPT_TEMPLATE if os.environ.get('GAMING_CLIPPING') == '1'
+                    else gemini_worker.VISUAL_PROMPT_TEMPLATE)
+        prompt = template.format(
             video_duration=duration, language=language,
             min_clips=min_clips, max_clips=max_clips,
             min_secs=min_secs, max_secs=max_secs) + (hint or "")
@@ -2845,7 +2848,7 @@ if __name__ == '__main__':
                              "SOURCE_READY <path> and exit: a remote worker renders it.")
 
     args = parser.parse_args()
-    output_format = args.format
+    output_format = 'vertical' if os.environ.get('GAMING_CLIPPING') == '1' else args.format
 
     script_start_time = time.time()
 
@@ -2945,7 +2948,8 @@ if __name__ == '__main__':
             try:
                 t = transcribe_video(audio_path)
                 early["transcript"] = t
-                if audio_duration and not speech_is_sparse(t, audio_duration):
+                if (os.environ.get('GAMING_CLIPPING') != '1' and audio_duration
+                        and not speech_is_sparse(t, audio_duration)):
                     early["clips"] = get_viral_clips(t, audio_duration,
                                                      viewer_clips=viewer_clips)
             except Exception as e:
@@ -3153,7 +3157,9 @@ if __name__ == '__main__':
 
         # 4. Gemini Analysis (transcript-driven, or vision for silent videos)
         early_clips = (early_state or {}).get("clips") if early_state else None
-        if (transcript is not None and early_clips
+        if os.environ.get('GAMING_CLIPPING') == '1':
+            clips_data = get_visual_clips(input_video, duration, viewer_clips=viewer_clips)
+        elif (transcript is not None and early_clips
                 and transcript is early_state["transcript"]):
             print("♻️ Using the clips Gemini picked while the video downloaded.")
             clips_data = early_clips
@@ -3185,6 +3191,7 @@ if __name__ == '__main__':
             # --keep-original) or in uploads/ (upload jobs).
             clips_data['source_video'] = os.path.basename(input_video)
             clips_data['output_format'] = output_format
+            clips_data['gaming_clipping'] = os.environ.get('GAMING_CLIPPING') == '1'
             if source_subtitle_band:
                 clips_data['source_subtitle_band'] = source_subtitle_band
             metadata_file = os.path.join(output_dir, f"{video_title}_metadata.json")
@@ -3212,6 +3219,17 @@ if __name__ == '__main__':
                 try:
                     # ffmpeg cut — re-encoding for precision on strict seconds
                     cut_clip(input_video, clip_temp_path, start, end, i + 1)
+                    if os.environ.get('GAMING_CLIPPING') == '1':
+                        try:
+                            import gaming_emotion
+                            reaction, reaction_cost = gaming_emotion.classify(clip_temp_path)
+                            clip.update(reaction)
+                            clip['emotion_cost_analysis'] = reaction_cost
+                        except Exception as exc:
+                            clip.update(emotion='Unknown', emotion_confidence=0,
+                                        emotion_reason='Video/audio emotion analysis unavailable',
+                                        emotion_source='unavailable')
+                            print(f'   Emotion analysis unavailable: {type(exc).__name__}')
                     import scene_detection
                     scene_detection.register_clip(clip_temp_path, start)
 
@@ -3329,7 +3347,12 @@ if __name__ == '__main__':
 
             # Persist per-clip render results added by the workers (auto_hook)
             # so the editor can see what is already burned into each clip.
-            if any('auto_hook' in c or 'hook_grounding' in c or 'pro_suggested' in c
+            emotion_costs = [c.get('emotion_cost_analysis') for c in shorts if c.get('emotion_cost_analysis')]
+            if emotion_costs:
+                clips_data['cost_analysis'] = _sum_costs(
+                    [clips_data.get('cost_analysis'), *emotion_costs],
+                    os.environ.get('GEMINI_MODEL') or 'gemini-3.1-flash-lite')
+            if any('auto_hook' in c or 'hook_grounding' in c or 'pro_suggested' in c or 'emotion' in c
                    for c in shorts):
                 # Atomic: the dashboard is already reading this file for the
                 # clips announced above (CLIP_READY).

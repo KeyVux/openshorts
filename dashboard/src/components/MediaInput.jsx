@@ -141,9 +141,9 @@ export default function MediaInput({ onProcess, isProcessing, mediaSettings, onM
             localStorage.setItem('os_layout', layout);
         } catch { /* ignore */ }
         if (mode === 'url' && url) {
-            onProcess({ type: 'url', payload: url, acknowledged: true, outputFormat, ...advanced });
+            onProcess({ type: 'url', payload: url, acknowledged: true, outputFormat: layout === 'gaming' ? 'vertical' : outputFormat, ...advanced });
         } else if (mode === 'file' && file && !fileTooShort) {
-            onProcess({ type: 'file', payload: file, acknowledged: true, outputFormat, ...advanced });
+            onProcess({ type: 'file', payload: file, acknowledged: true, outputFormat: layout === 'gaming' ? 'vertical' : outputFormat, ...advanced });
         }
     };
 
@@ -370,15 +370,17 @@ export default function MediaInput({ onProcess, isProcessing, mediaSettings, onM
                                 <span className="text-xs text-ink2">vertical layout</span>
                                 <select
                                     value={layout}
-                                    onChange={(e) => setLayout(e.target.value)}
+                                    onChange={(e) => { setLayout(e.target.value); if (e.target.value === 'gaming') setOutputFormat('vertical'); }}
                                     className="input-field !w-auto text-xs py-1.5"
                                     aria-label="vertical layout"
                                 >
                                     <option value="auto">Auto (AI picks per video)</option>
                                     <option value="split">Two speakers stacked</option>
                                     <option value="screencast">Screen over presenter</option>
+                                    <option value="gaming">Gaming Clipping</option>
                                     <option value="none">Single crop only</option>
                                 </select>
+                                {layout === 'gaming' && <p className="w-full text-xs text-muted">Gaming Clipping · vertical 9:16. Top 50%: streamer camera with blurred fill. Bottom 50%: synchronized gameplay, zoomed to hide the webcam. Detects Shock, Funny, Angry, Hype, Confused, Emotional and Interact from video and audio.</p>}
                             </div>
                             <div className="col-span-1 sm:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-3 sm:pt-1 border-t border-rule">
                                 <label className="flex items-center gap-2 text-xs text-ink2 cursor-pointer select-none">

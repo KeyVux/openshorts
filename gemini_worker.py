@@ -3,7 +3,7 @@ import json
 import mimetypes
 import os
 import sys
-from typing import List, Optional
+from typing import List, Optional, Literal
 
 from dotenv import load_dotenv
 from google import genai
@@ -31,7 +31,16 @@ class ScoreResponse(BaseModel):
     windows: List[ScoredWindowModel]
 
 
-class DetailClipModel(BaseModel):
+Emotion = Literal['Shock', 'Funny', 'Angry', 'Hype', 'Confused', 'Emotional', 'Interact', 'Unknown']
+
+
+class EmotionResult(BaseModel):
+    emotion: Emotion = 'Unknown'
+    emotion_reason: str = ''
+    emotion_confidence: float = 0
+
+
+class DetailClipModel(EmotionResult):
     start: float
     end: float
     source_window_id: str
@@ -53,7 +62,7 @@ class DetailResponse(BaseModel):
 # Visual (no-transcript) clip selection: Gemini watches a silent video and
 # picks moments from the imagery. Same output shape as DetailClipModel minus
 # the transcript-only source_window_id.
-class VisualClipModel(BaseModel):
+class VisualClipModel(EmotionResult):
     start: float
     end: float
     predicted_score: int
@@ -67,11 +76,41 @@ class VisualResponse(BaseModel):
     shorts: List[VisualClipModel]
 
 
+GAMING_PROMPT_TEMPLATE = """
+Watch AND listen to the whole gaming stream and choose {min_clips} to {max_clips}
+standalone reaction moments. Use streamer face, voice, spoken words and matching
+gameplay together; do not confuse a game character's emotion with the streamer.
+Find the trigger, reaction and payoff, including quiet reactions and chat replies.
+Return emotion, emotion_reason (concrete visible/audible evidence) and
+emotion_confidence (0 to 1) for every clip:
+Shock: surprise at an unexpected game event.
+Funny: laughter, trolling, jokes.
+Angry: frustration at losing, bugs, difficulty.
+Hype: excitement over a win or achievement.
+Confused: puzzled by strange game logic.
+Emotional: moved by story or a meaningful moment.
+Interact: reads or responds to chat questions or donations.
+Unknown: insufficient evidence. Never force a category or invent dialogue.
+Prefer distinct moments with clear evidence over generic loud commentary; cover
+different supported categories without inventing moments to fill a quota.
+Each clip must be {min_secs:g} to {max_secs:g} seconds. Timestamps are seconds
+from THIS file's start: 0 <= start < end <= {video_duration}. Include a short
+setup so viewers understand why the reaction happens, then end after the payoff.
+Write a hook, TikTok and Instagram descriptions, and YouTube title in {language}.
+Score predicted performance 0-100. Return shorts in descending score order.
+"""
+
+
 VISUAL_PROMPT_TEMPLATE = """
 You are a senior short-form video editor. This video has NO speech/audio — judge
 it purely by what you SEE. Watch the whole thing and pick the {min_clips}–{max_clips} MOST engaging
 visual moments for TikTok / Reels / Shorts (action, reveals, transformations,
 striking or funny shots, satisfying payoffs, dramatic movement).
+
+Include emotion (Shock, Funny, Angry, Hype, Confused, Emotional, Interact or Unknown),
+emotion_reason (visible evidence), emotion_confidence (0 to 1). Classify only a
+visible streamer's reaction. Without speech, do not assume a donation or question
+was read. Use Unknown if evidence is insufficient.
 
 TIME CONTRACT — STRICT:
 - Timestamps in ABSOLUTE SECONDS from the start (usable with ffmpeg -ss/-to).
@@ -269,6 +308,10 @@ Rules:
   work with prior context score low.
 - Prefer windows with strong hooks, conflict, surprise, outrage, emotion,
   novelty, big numbers, or a clear payoff.
+- For gaming streams look for surprise at a game event (Shock), laughter/trolling
+  (Funny), frustration at losing/bugs (Angry), celebrating a win (Hype), puzzlement
+  (Confused), moving story beats (Emotional), and chat/donation replies (Interact).
+  Score concrete trigger-reaction-payoff moments above generic loud commentary.
 - A window may carry `viewers_clipped` / `viewer_clip_views`: the stream's own
   live viewers clipped that stretch themselves. That is strong evidence the
   moment lands even when the transcript looks thin (a chase, a crash, a scream),
@@ -296,6 +339,17 @@ Return only:
 DETAIL_PROMPT_TEMPLATE = """
 You are a senior short-form video editor and viral copywriter.
 Choose the BEST short clips from these shortlisted candidate windows.
+
+EMOTION CLASSIFICATION:
+For each clip include emotion, emotion_reason (concrete quoted/observed evidence),
+and emotion_confidence (0 to 1). Classify the STREAMER'S reaction, not a game character.
+Shock: surprise at an unexpected game event. Funny: laughing, trolling or joking.
+Angry: frustration at losing, bugs or difficulty. Hype: excitement at a win or achievement.
+Confused: puzzlement at strange logic. Emotional: moved by a story or meaningful moment.
+Interact: reading/responding to chat questions or donations.
+Unknown: insufficient evidence. Never force a category. Do not invent facial expressions
+or tone from transcript text. Keep setup, trigger, reaction and payoff in the chosen clip.
+Distinguish joyful Hype from startled Shock, and joking anger from actual frustration.
 
 CLIP RULES:
 - Return only valid JSON.

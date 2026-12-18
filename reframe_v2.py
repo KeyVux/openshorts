@@ -272,7 +272,7 @@ def apply_crop_overrides(xs, strategies, scene_boundaries, overrides,
 
 
 # Layouts whose crop is fixed for the whole scene: no camera trajectory.
-_STATIC_LAYOUTS = ('GENERAL', 'SPLIT', 'SCREENCAST', 'WIDE', 'INSET', 'ALTERNATE')
+_STATIC_LAYOUTS = ('GENERAL', 'SPLIT', 'SCREENCAST', 'WIDE', 'INSET', 'ALTERNATE', 'GAMING')
 
 # Decode only the frames the trajectory runs a detector on (see
 # _detection_frames). SPARSE_TRAJECTORY=0 pipes every frame again.
@@ -800,6 +800,25 @@ def render(input_video, final_output_video, aspect_ratio, content_ranges=None,
                                       start_f, end_f, centre)
                 if crop:
                     focus_crops[start_f] = crop
+    if force_strategy == 'GAMING' or (os.environ.get('GAMING_CLIPPING') == '1' and not force_strategy):
+        if aspect_ratio != 9 / 16:
+            raise ValueError('Gaming Clipping requires vertical (9:16) output')
+        # The corner detector expands to the inset edges; the scene detector
+        # also handles a webcam that moves away from a corner.
+        gaming_inset = camera_inset.detect(input_video)
+        for scene_idx, (start_f, end_f) in enumerate(scene_boundaries):
+            box = (gaming_inset if gaming_inset and camera_inset.present_in_scene(
+                input_video, gaming_inset, start_f, end_f) else None)
+            if not box:
+                box = camera_inset.detect_in_scene(input_video, start_f, end_f)
+            if not box:
+                raise ValueError('Gaming Clipping: no streamer webcam detected in scene '
+                                 f'{scene_idx + 1}. Use a source with a visible webcam.')
+            insets[start_f] = box
+        strategies = ['GAMING'] * len(scenes)
+        alternates.clear()
+        splits.clear()
+
     if screencasts:
         print(f"   🖥️ SCREENCAST layout on {len(screencasts)} scene(s)")
     if wide_count:
@@ -868,7 +887,11 @@ def render(input_video, final_output_video, aspect_ratio, content_ranges=None,
             dur = (end_f - start_f) / fps
             boxes = None
 
-            if strategy == 'INSET':
+            if strategy == 'GAMING':
+                import gaming_layout
+                graph = gaming_layout.filtergraph(
+                    orig_w, orig_h, out_w, out_h, insets[start_f])
+            elif strategy == 'INSET':
                 graph = camera_inset.inset_filtergraph(
                     orig_w, orig_h, out_w, out_h, insets.get(start_f, inset))
             elif strategy == 'SCREENCAST':
